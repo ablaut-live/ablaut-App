@@ -65,3 +65,14 @@ jobs:
           name: resolved-pubspec-lock
           path: app/pubspec.lock
           if-no-files-found: warn
+
+      # The Podfile.lock CocoaPods resolved on this run. It can only be
+      # produced on macOS, so this is where a refreshed copy comes from when
+      # the committed one needs updating.
+      - name: Upload resolved Podfile.lock
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resolved-podfile-lock
+          path: app/ios/Podfile.lock
+          if-no-files-found: warn
