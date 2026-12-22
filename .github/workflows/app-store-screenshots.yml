@@ -36,11 +36,16 @@ jobs:
           flutter-version: 3.44.6
           cache: true
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: false
+
       # The player screen joins a real, local LiveKit room with a test tone in it.
       - name: Start LiveKit
         run: |
           # Homebrew has no ready-made packages for Intel Macs, so build the
-          # server with the Go that is already on the runner.
+          # server from source.
           git clone -q --depth 1 -b v1.12.0 https://github.com/livekit/livekit /tmp/livekit
           (cd /tmp/livekit && go build -o /tmp/livekit-server ./cmd/server)
           nohup /tmp/livekit-server --dev --bind 127.0.0.1 > /tmp/livekit.log 2>&1 &
