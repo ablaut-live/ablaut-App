@@ -41,6 +41,8 @@ async def publish() -> None:
     from livekit import rtc
 
     room = rtc.Room()
+    ended = asyncio.Event()
+    room.on("disconnected", lambda *_: ended.set())
     await room.connect("ws://127.0.0.1:7880", token("speaker_demo", True))
     source = rtc.AudioSource(RATE, 1)
     await room.local_participant.publish_track(
@@ -52,7 +54,8 @@ async def publish() -> None:
     samples = array.array(
         "h", (int(3000 * math.sin(2 * math.pi * 200 * i / RATE)) for i in range(size))
     )
-    while True:
+    # The workflow starts it again after a lost connection.
+    while not ended.is_set():
         await source.capture_frame(rtc.AudioFrame(samples.tobytes(), RATE, 1, size))
 
 

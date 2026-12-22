@@ -57,7 +57,7 @@ jobs:
           python3 -m venv /tmp/venv
           /tmp/venv/bin/pip install -q livekit==1.4.0
           sleep 3
-          nohup /tmp/venv/bin/python -u tool/screenshot_livekit.py publish > /tmp/publisher.log 2>&1 &
+          nohup bash -c 'while true; do /tmp/venv/bin/python -u tool/screenshot_livekit.py publish; sleep 2; done' > /tmp/publisher.log 2>&1 &
 
       - name: Build for the simulator
         run: |
@@ -77,11 +77,10 @@ jobs:
           # The app asks for /ready or /failed once its screen is up.
           wait_ready() { # lines of the log that belong to earlier screens
             for _ in $(seq 240); do
-              if tail -n "+$(($1 + 1))" /tmp/config.log | grep -q 'GET /failed'; then break; fi
+              if tail -n "+$(($1 + 1))" /tmp/config.log | grep -q 'GET /failed'; then return 1; fi
               if tail -n "+$(($1 + 1))" /tmp/config.log | grep -q 'GET /ready'; then sleep 2; return; fi
               sleep 1
             done
-            echo "::error::The app did not get its screen ready."
             return 1
           }
 
@@ -97,14 +96,19 @@ jobs:
             printf '{"shot":"home","token":""}' > /tmp/config/config.json
             seen="$(wc -l < /tmp/config.log)"
             xcrun simctl launch "$id" "$bundle"
-            wait_ready "$seen"
+            wait_ready "$seen" || true
             sleep 90
             n=1
             for shot in home channels player favorites speaker; do
               printf '{"shot":"%s","token":"%s"}' "$shot" "$token" > /tmp/config/config.json
-              seen="$(wc -l < /tmp/config.log)"
-              xcrun simctl launch --terminate-running-process "$id" "$bundle"
-              wait_ready "$seen"
+              ready=
+              # A slow Mac can miss the LiveKit connection the first time.
+              for _ in 1 2 3; do
+                seen="$(wc -l < /tmp/config.log)"
+                xcrun simctl launch --terminate-running-process "$id" "$bundle"
+                if wait_ready "$seen"; then ready=1; break; fi
+              done
+              if [ -z "$ready" ]; then echo "::error::$1: the $shot screen did not get ready."; exit 1; fi
               xcrun simctl io "$id" screenshot /tmp/shot.png
               # App Store Connect refuses an alpha channel, and JPEG has none.
               sips -s format jpeg -s formatOptions 95 /tmp/shot.png --out "/tmp/shots/$1/$n-$shot.jpg" > /dev/null
