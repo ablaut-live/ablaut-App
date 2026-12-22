@@ -47,8 +47,6 @@ key.properties
 local.properties
 credentials.json
 service-account*.json
-google-services.json
-GoogleService-Info.plist
 app/android/key.properties
 app/android/*.jks
 app/android/*.keystore

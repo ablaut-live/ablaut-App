@@ -1,0 +1,105 @@
+name: App Store screenshots
+
+# Takes the App Store screenshots on simulators and publishes them to the
+# app-store-screenshots branch. See app/tool/app_store_screenshots.dart.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'app/tool/app_store_screenshots.dart'
+      - 'app/tool/screenshot_livekit.py'
+      - '.github/workflows/app-store-screenshots.yml'
+
+permissions:
+  contents: write
+
+concurrency: app-store-screenshots
+
+jobs:
+  screenshots:
+    # The Intel Macs have shorter queues.
+    runs-on: macos-26-intel
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.44.6
+          cache: true
+
+      # The player screen joins a real, local LiveKit room with a test tone in it.
+      - name: Start LiveKit
+        run: |
+          # Homebrew has no ready-made packages for Intel Macs, so build the
+          # server with the Go that is already on the runner.
+          git clone -q --depth 1 -b v1.12.0 https://github.com/livekit/livekit /tmp/livekit
+          (cd /tmp/livekit && go build -o /tmp/livekit-server ./cmd/server)
+          nohup /tmp/livekit-server --dev --bind 127.0.0.1 > /tmp/livekit.log 2>&1 &
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q livekit==1.4.0
+          sleep 3
+          nohup /tmp/venv/bin/python -u tool/screenshot_livekit.py publish > /tmp/publisher.log 2>&1 &
+
+      - name: Build for the simulator
+        run: |
+          flutter pub get
+          flutter build ios --simulator --debug -t tool/app_store_screenshots.dart
+
+      - name: Take screenshots
+        run: |
+          token="$(python3 tool/screenshot_livekit.py token)"
+
+          mkdir -p /tmp/config /tmp/shots
+          nohup python3 -m http.server 8099 --bind 127.0.0.1 --directory /tmp/config > /tmp/config.log 2>&1 &
+
+          app=build/ios/iphonesimulator/Runner.app
+          bundle="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
+
+          shoot() { # name, device type pattern
+            type="$(xcrun simctl list devicetypes | grep -E "$2" | sort -V | tail -1 | sed -E 's/.*\((com\.apple[^)]*)\).*/\1/')"
+            echo "$1: $type"
+            id="$(xcrun simctl create "shots-$1" "$type")"
+            xcrun simctl bootstatus "$id" -b > /dev/null
+            xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
+            xcrun simctl install "$id" "$app"
+            mkdir -p "/tmp/shots/$1"
+            # A new simulator shows a welcome banner in its first minutes.
+            printf '{"shot":"home","token":""}' > /tmp/config/config.json
+            xcrun simctl launch "$id" "$bundle"
+            sleep 90
+            n=1
+            for shot in home channels player favorites speaker; do
+              printf '{"shot":"%s","token":"%s"}' "$shot" "$token" > /tmp/config/config.json
+              xcrun simctl launch --terminate-running-process "$id" "$bundle"
+              sleep 35
+              xcrun simctl io "$id" screenshot /tmp/shot.png
+              # App Store Connect refuses an alpha channel, and JPEG has none.
+              sips -s format jpeg -s formatOptions 95 /tmp/shot.png --out "/tmp/shots/$1/$n-$shot.jpg" > /dev/null
+              n=$((n + 1))
+            done
+            xcrun simctl shutdown "$id"
+          }
+          shoot iphone 'iPhone [0-9]+ Pro Max'
+          shoot ipad 'iPad Pro 13-inch'
+          sips -g pixelWidth -g pixelHeight /tmp/shots/*/*.jpg
+
+      - name: Publish to the app-store-screenshots branch
+        run: |
+          cd /tmp/shots
+          git init -q -b app-store-screenshots
+          git add .
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Screenshots from $GITHUB_SHA"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" app-store-screenshots
+
+      - name: Server logs
+        if: always()
+        run: tail -20 /tmp/livekit.log /tmp/publisher.log /tmp/config.log || true

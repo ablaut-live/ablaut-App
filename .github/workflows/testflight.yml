@@ -4,6 +4,12 @@ name: TestFlight
 # Automatic: every v* tag, alongside the Android release.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Mac to build on. Try the Intel one when GitHub has no free Mac.'
+        type: choice
+        options: [macos-latest, macos-26-intel]
+        default: macos-latest
   push:
     tags:
       - 'v*'
@@ -11,7 +17,7 @@ on:
 jobs:
   build-ipa:
     name: Signed IPA -> TestFlight
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     # The Flutter project lives in app/, not at the repo root, exactly as in
     # android-release.yml and ios.yml. Without this every flutter command here
     # runs where there is no pubspec.yaml.
@@ -100,11 +106,10 @@ jobs:
           flutter build ipa --release --no-codesign \
             --build-number="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
 
-      # With signing off, the Firebase Analytics frameworks came out of export
-      # without a valid distribution signature, and App Store Connect rejected
-      # the upload: "Invalid Signature ... FirebaseAnalytics is not properly
-      # signed" (90035). Ad-hoc signing everything first makes export re-sign
-      # all of it.
+      # With signing off, prebuilt frameworks can come out of export without a
+      # valid distribution signature, and App Store Connect rejects the upload:
+      # "Invalid Signature ... is not properly signed" (90035). Ad-hoc signing
+      # everything first makes export re-sign all of it.
       - name: Ad-hoc sign the archive
         if: steps.check.outputs.ready == 'true'
         run: |
@@ -179,6 +184,18 @@ jobs:
             fi
           done
           exit "$failed"
+
+      # The privacy policy and the App Store label both say no analytics.
+      - name: Check that no tracking SDK is in the IPA
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          tmp="$(mktemp -d)"
+          unzip -q build/ios/ipa/*.ipa -d "$tmp"
+          if grep -rlaE 'FIRAnalytics|FIRCrashlytics|FIRApp|GoogleAppMeasurement|app-measurement\.com' "$tmp/Payload"; then
+            echo "::error::A Firebase or Google Analytics SDK is in the app. See docs/APP_PRIVACY.md"
+            exit 1
+          fi
+          ls "$tmp/Payload/Runner.app/Frameworks"
 
       # Last gate before the binary leaves for Apple. A private-API reference
       # costs a full review cycle to find out about, so it is worth failing the

@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -6,7 +9,32 @@ import '../services/app_update_service.dart';
 import 'favorites_screen.dart';
 import 'scan_qr_screen.dart';
 
-const _githubRepositoryUrl = 'https://github.com/silvansan/ablaut-App';
+const _githubRepositoryUrl = 'https://github.com/ablaut-live/ablaut-App';
+const _privacyPolicyUrl =
+    'https://github.com/ablaut-live/ablaut-App/blob/main/PRIVACY.md';
+
+const _supportEmail = 'vasile@silvans.ch';
+
+/// An email draft in the user's own mail app. Nothing is sent until they send
+/// it, and everything that would be sent is visible in the draft.
+@visibleForTesting
+Uri problemReportUri({required String version, required String system}) {
+  final body = 'What happened?\n\n\n'
+      'What were you doing just before?\n\n\n'
+      '---\nablaut $version\n$system';
+  // Uri's own query encoding writes spaces as "+", which mail apps show as is.
+  return Uri.parse(
+    'mailto:$_supportEmail'
+    '?subject=${Uri.encodeComponent('ablaut problem report')}'
+    '&body=${Uri.encodeComponent(body)}',
+  );
+}
+
+/// Only the sideloaded Android build updates itself from GitHub. App Store
+/// builds update through the App Store, and App Review rejects an app that
+/// sends people to an APK, so nothing here may mention one on iOS.
+bool get _updatesFromGitHub =>
+    defaultTargetPlatform == TargetPlatform.android;
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -30,7 +58,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _loadVersionAndUpdates() async {
     final packageInfo = await PackageInfo.fromPlatform();
-    final updateInfo = await _updateService.checkForUpdate();
+    final updateInfo =
+        _updatesFromGitHub ? await _updateService.checkForUpdate() : null;
 
     if (!mounted) {
       return;
@@ -198,10 +227,31 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 28),
             _AppInfoFooter(
               versionLabel: _checkingUpdate
-                  ? 'Checking for updates...'
+                  ? (_updatesFromGitHub ? 'Checking for updates...' : '')
                   : (_versionLabel ?? 'Version unknown'),
-              onOpenRepository: () => _openRepository(context),
-              onCheckUpdates: _loadVersionAndUpdates,
+              onReportProblem: () => _openLink(
+                context,
+                problemReportUri(
+                  version: _versionLabel ?? 'Version unknown',
+                  system: '${Platform.operatingSystem} '
+                      '${Platform.operatingSystemVersion}',
+                ).toString(),
+                'No mail app found. Please write to $_supportEmail.',
+              ),
+              onOpenPrivacyPolicy: () => _openLink(
+                context,
+                _privacyPolicyUrl,
+                'Could not open the privacy policy.',
+              ),
+              onOpenRepository: _updatesFromGitHub
+                  ? () => _openLink(
+                        context,
+                        _githubRepositoryUrl,
+                        'Could not open GitHub repository.',
+                      )
+                  : null,
+              onCheckUpdates:
+                  _updatesFromGitHub ? _loadVersionAndUpdates : null,
             ),
           ],
         ),
@@ -209,12 +259,23 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _openRepository(BuildContext context) async {
-    final uri = Uri.parse(_githubRepositoryUrl);
-    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+  Future<void> _openLink(
+    BuildContext context,
+    String url,
+    String errorMessage,
+  ) async {
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      // Some platforms throw instead when no app can open the link.
+    }
     if (!opened && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open GitHub repository.')),
+        SnackBar(content: Text(errorMessage)),
       );
     }
   }
@@ -222,13 +283,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
 class _AppInfoFooter extends StatelessWidget {
   const _AppInfoFooter({
-    required this.onOpenRepository,
-    required this.onCheckUpdates,
+    required this.onReportProblem,
+    required this.onOpenPrivacyPolicy,
     required this.versionLabel,
+    this.onOpenRepository,
+    this.onCheckUpdates,
   });
 
-  final VoidCallback onOpenRepository;
-  final VoidCallback onCheckUpdates;
+  final VoidCallback onReportProblem;
+  final VoidCallback onOpenPrivacyPolicy;
+
+  /// Null hides the button.
+  final VoidCallback? onOpenRepository;
+  final VoidCallback? onCheckUpdates;
   final String versionLabel;
 
   @override
@@ -245,15 +312,27 @@ class _AppInfoFooter extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
+        if (onCheckUpdates != null)
+          TextButton.icon(
+            onPressed: onCheckUpdates,
+            icon: const Icon(Icons.system_update_alt_rounded),
+            label: const Text('Check for updates'),
+          ),
+        if (onOpenRepository != null)
+          TextButton.icon(
+            onPressed: onOpenRepository,
+            icon: const Icon(Icons.code_rounded),
+            label: const Text('GitHub repository'),
+          ),
         TextButton.icon(
-          onPressed: onCheckUpdates,
-          icon: const Icon(Icons.system_update_alt_rounded),
-          label: const Text('Check for updates'),
+          onPressed: onReportProblem,
+          icon: const Icon(Icons.mail_outline_rounded),
+          label: const Text('Report a problem'),
         ),
         TextButton.icon(
-          onPressed: onOpenRepository,
-          icon: const Icon(Icons.code_rounded),
-          label: const Text('GitHub repository'),
+          onPressed: onOpenPrivacyPolicy,
+          icon: const Icon(Icons.privacy_tip_outlined),
+          label: const Text('Privacy policy'),
         ),
       ],
     );

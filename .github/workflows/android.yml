@@ -48,3 +48,15 @@ jobs:
 
       - name: Build release APK (no signing)
         run: flutter build apk --release --no-tree-shake-icons
+
+      # The privacy policy says no analytics. See docs/APP_PRIVACY.md.
+      - name: Check that nothing can report to Google
+        run: |
+          aapt2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          "$aapt2" dump xmltree --file AndroidManifest.xml build/app/outputs/flutter-apk/app-release.apk > /tmp/manifest.txt
+          grep -q 'com.ablaut.mobile' /tmp/manifest.txt
+          # ML Kit registers its own parts under com.google.firebase.components.
+          # Those only wire the scanner together and send nothing.
+          if grep -E 'TransportBackendDiscovery|firebase\.(analytics|crashlytics|provider)|gms\.measurement' /tmp/manifest.txt; then
+            exit 1
+          fi

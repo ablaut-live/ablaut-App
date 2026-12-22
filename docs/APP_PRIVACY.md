@@ -12,7 +12,7 @@ App Store Connect > the app > **App Privacy**.
 
 | Field | Value |
 | --- | --- |
-| Privacy Policy URL | `https://github.com/silvansan/ablaut-App/blob/main/PRIVACY.md` |
+| Privacy Policy URL | `https://github.com/ablaut-live/ablaut-App/blob/main/PRIVACY.md` |
 | User Privacy Choices URL | leave empty — optional, and there is nothing to choose |
 | Do you or your third-party partners collect data from this app? | **No** |
 
@@ -48,8 +48,8 @@ whose code is in the app — not a server that somebody else operates.
 | Search History | Not collected | No search |
 | Identifiers | Not collected | No user ID, no device ID, no advertising identifier |
 | Purchases | Not collected | None |
-| Usage Data | Not collected | No analytics SDK is active. See *Firebase* below |
-| Diagnostics | Not collected | No crash or performance reporting is active. See *Firebase* below |
+| Usage Data | Not collected | There is no analytics SDK in the app |
+| Diagnostics | Not collected | There is no crash or performance reporting in the app |
 | Surroundings | Not collected | No such feature |
 | Other Data | Not collected | — |
 
@@ -74,26 +74,30 @@ which is exactly the line Apple's definition draws.
 When listening — what nearly every user does — the microphone is never opened
 at all.
 
-## Firebase
+## No tracking SDKs
 
-`pubspec.yaml` carries `firebase_core`, `firebase_analytics` and
-`firebase_crashlytics`, and the iOS build links them. They never initialise:
-there is no `GoogleService-Info.plist` in the repository or the build, so
-`_initFirebase()` in `main.dart` fails and is caught. Nothing is configured,
-nothing is sent.
+Firebase (Core, Analytics and Crashlytics) was linked but never configured. It
+was removed on 22 December 2026. `testflight.yml` fails if any of it comes back.
 
-This is the weakest point in the answer, because the SDKs are present. If a
-reviewer asks, the answer is that they are inert without configuration.
+On Android the QR scanner uses Google ML Kit. It scans on the phone, but the
+library reports its own usage statistics to Google. `AndroidManifest.xml`
+removes the service that sends them. The iPhone app scans with Apple's Vision
+framework instead.
+
+## Report a problem
+
+The home screen button opens a `mailto:` draft in the user's own mail app. The
+app transmits nothing, the user sees the whole message, and sending it is their
+choice, so the answer stays **No**. A form that posts to a server would change
+that: Contact Info and Diagnostics would then be collected.
 
 ## What would make these answers wrong
 
 Check this list before shipping any of them:
 
-1. **Adding a `GoogleService-Info.plist`.** Analytics or Crashlytics would then
-   collect on the developer's behalf — Usage Data and Diagnostics at minimum
-2. **Adding recording or archiving to ablaut-Studio.** Stored audio is retained
+1. **Adding recording or archiving to ablaut-Studio.** Stored audio is retained
    beyond the real-time request, so User Content > Audio Data becomes collected
-3. **Adding any analytics, attribution or crash SDK** to the app
-4. **Adding accounts, profiles or sign-in** of any kind
+2. **Adding any analytics, attribution or crash SDK** to the app
+3. **Adding accounts, profiles or sign-in** of any kind
 
 The label and `PRIVACY.md` must always agree with each other and with the code.

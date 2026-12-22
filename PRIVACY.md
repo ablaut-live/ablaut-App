@@ -70,12 +70,20 @@ The Android build asks GitHub whether a newer release exists. That request
 contains no information about you, though GitHub sees the IP address it came
 from, as it would for any web request. The iOS build does not do this.
 
+## Reporting a problem
+
+**Report a problem** opens a draft in your own mail app, addressed to us, with
+the app version and your system version filled in. You can read and change it,
+and nothing is sent unless you send it. If you do, we use your message and your
+email address only to answer you and fix the problem. The app never reports a
+crash by itself.
+
 ## What the app does not do
 
 - No account, login, email address or phone number
 - No advertising, no ad identifiers, no advertising networks
-- No analytics or crash-reporting service is active in the released builds
-- Nothing is sold or shared with third parties, because nothing is collected
+- No analytics or crash-reporting service
+- Nothing is sold or shared with third parties, because the app collects nothing
 - No location access
 
 ## Children

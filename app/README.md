@@ -104,7 +104,7 @@ Outputs:
 
 The Android **applicationId** is `com.ablaut.mobile`, matching the namespace. The iOS bundle ID is `live.ablaut.mobile`. The visible app name is **ablaut**.
 
-> **Upgrading from a build before 0.3.5:** the applicationId changed from `com.undersound.mobile`, so Android treats this as a different app. Existing sideloaded installs cannot upgrade in place — uninstall the old app first, or both will appear side by side. Saved channels do not carry over. If you use Firebase, add `com.ablaut.mobile` as a new Android app in the console and replace your local `google-services.json` (it is not committed to this repo).
+> **Upgrading from a build before 0.3.5:** the applicationId changed from `com.undersound.mobile`, so Android treats this as a different app. Existing sideloaded installs cannot upgrade in place — uninstall the old app first, or both will appear side by side. Saved channels do not carry over.
 
 ### iOS (iPhone and iPad)
 
