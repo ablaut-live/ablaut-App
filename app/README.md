@@ -102,7 +102,7 @@ Outputs:
 - `build/app/outputs/flutter-apk/app-release.apk`
 - `build/app/outputs/bundle/release/app-release.aab`
 
-The Android **applicationId** is `com.ablaut.mobile`, matching the namespace and the iOS bundle ID. The visible app name is **ablaut**.
+The Android **applicationId** is `com.ablaut.mobile`, matching the namespace. The iOS bundle ID is `live.ablaut.mobile`. The visible app name is **ablaut**.
 
 > **Upgrading from a build before 0.3.5:** the applicationId changed from `com.undersound.mobile`, so Android treats this as a different app. Existing sideloaded installs cannot upgrade in place — uninstall the old app first, or both will appear side by side. Saved channels do not carry over. If you use Firebase, add `com.ablaut.mobile` as a new Android app in the console and replace your local `google-services.json` (it is not committed to this repo).
 
@@ -112,7 +112,7 @@ Requires a Mac with Xcode 15+ and an [Apple Developer](https://developer.apple.c
 
 | Setting | Value |
 |--------|--------|
-| Bundle ID | `com.ablaut.mobile` |
+| Bundle ID | `live.ablaut.mobile` |
 | Minimum iOS | 15.0 |
 | Devices | iPhone + iPad (`TARGETED_DEVICE_FAMILY = 1,2`) |
 | Display name | ablaut |
@@ -121,7 +121,7 @@ Requires a Mac with Xcode 15+ and an [Apple Developer](https://developer.apple.c
 
 1. Open `ios/Runner.xcworkspace` in Xcode (not the `.xcodeproj`).
 2. Select the **Runner** target → **Signing & Capabilities** → choose your Team and enable **Automatically manage signing**.
-3. Confirm the bundle identifier is `com.ablaut.mobile` and matches an App ID in the Developer portal.
+3. Confirm the bundle identifier is `live.ablaut.mobile` and matches an App ID in the Developer portal.
 4. Run `pod install` in `ios/` if CocoaPods prompts you (Flutter usually runs this on build).
 
 **Archive for App Store / TestFlight**
