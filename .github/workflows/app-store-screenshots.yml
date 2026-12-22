@@ -4,6 +4,12 @@ name: App Store screenshots
 # app-store-screenshots branch. See app/tool/app_store_screenshots.dart.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Mac to run on. The Intel one is free more often, but much slower.'
+        type: choice
+        options: [macos-latest, macos-26-intel]
+        default: macos-latest
   push:
     paths:
       - 'app/tool/app_store_screenshots.dart'
@@ -17,8 +23,7 @@ concurrency: app-store-screenshots
 
 jobs:
   screenshots:
-    # The Intel Macs have shorter queues.
-    runs-on: macos-26-intel
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 75
     defaults:
       run:
@@ -69,6 +74,17 @@ jobs:
           app=build/ios/iphonesimulator/Runner.app
           bundle="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
 
+          # The app asks for /ready or /failed once its screen is up.
+          wait_ready() { # lines of the log that belong to earlier screens
+            for _ in $(seq 240); do
+              if tail -n "+$(($1 + 1))" /tmp/config.log | grep -q 'GET /failed'; then break; fi
+              if tail -n "+$(($1 + 1))" /tmp/config.log | grep -q 'GET /ready'; then sleep 2; return; fi
+              sleep 1
+            done
+            echo "::error::The app did not get its screen ready."
+            return 1
+          }
+
           shoot() { # name, device type pattern
             type="$(xcrun simctl list devicetypes | grep -E "$2" | sort -V | tail -1 | sed -E 's/.*\((com\.apple[^)]*)\).*/\1/')"
             echo "$1: $type"
@@ -79,13 +95,16 @@ jobs:
             mkdir -p "/tmp/shots/$1"
             # A new simulator shows a welcome banner in its first minutes.
             printf '{"shot":"home","token":""}' > /tmp/config/config.json
+            seen="$(wc -l < /tmp/config.log)"
             xcrun simctl launch "$id" "$bundle"
+            wait_ready "$seen"
             sleep 90
             n=1
             for shot in home channels player favorites speaker; do
               printf '{"shot":"%s","token":"%s"}' "$shot" "$token" > /tmp/config/config.json
+              seen="$(wc -l < /tmp/config.log)"
               xcrun simctl launch --terminate-running-process "$id" "$bundle"
-              sleep 35
+              wait_ready "$seen"
               xcrun simctl io "$id" screenshot /tmp/shot.png
               # App Store Connect refuses an alpha channel, and JPEG has none.
               sips -s format jpeg -s formatOptions 95 /tmp/shot.png --out "/tmp/shots/$1/$n-$shot.jpg" > /dev/null

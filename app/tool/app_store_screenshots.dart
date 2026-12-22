@@ -1,8 +1,9 @@
 // Entry point for the App Store screenshots, not part of the app.
 //
 // Shows one real screen, filled with sample data. Which one comes from a small
-// local web server, because Dart cannot see the environment on iOS. The API is mocked; the player joins a local LiveKit
-// server. Built and driven by .github/workflows/app-store-screenshots.yml.
+// local web server, because Dart cannot see the environment on iOS. The same
+// server's log tells the workflow when the screen is ready. The API is mocked;
+// the player joins a local LiveKit server. Built and driven by .github/workflows/app-store-screenshots.yml.
 
 import 'dart:async';
 import 'dart:convert';
@@ -41,6 +42,22 @@ Future<Map<String, dynamic>> _loadConfig() async {
   final response = await (await HttpClient().getUrl(uri)).close();
   final body = await response.transform(utf8.decoder).join();
   return jsonDecode(body) as Map<String, dynamic>;
+}
+
+/// Leaves a line in the web server's log; the answer itself is a 404.
+Future<void> _report(String result) async {
+  final uri = Uri.parse('http://127.0.0.1:8099/$result');
+  await (await (await HttpClient().getUrl(uri)).close()).drain<void>();
+}
+
+/// Waits until the player is connected, or gives up after a minute.
+Future<bool> _playerConnected() async {
+  final player = AblautAudioService.instance.webRtcController;
+  for (var i = 0; i < 60; i++) {
+    if (player.snapshot.livekitRoomConnected) return true;
+    await Future<void>.delayed(const Duration(seconds: 1));
+  }
+  return false;
 }
 
 Map<String, Object?> _channel((String, String, String) c) => {
@@ -143,6 +160,11 @@ void main() {
     await _seedFavorites();
     runApp(const AblautApp());
     await WidgetsBinding.instance.endOfFrame;
-    await _open(_config['shot'] as String);
+    final shot = _config['shot'] as String;
+    await _open(shot);
+    final ok = shot != 'player' || await _playerConnected();
+    // Lets images, page transitions and the version number settle.
+    await Future<void>.delayed(const Duration(seconds: 8));
+    await _report(ok ? 'ready' : 'failed');
   }, () => MockClient(_answer));
 }
