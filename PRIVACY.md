@@ -1,6 +1,6 @@
 # Privacy Policy — ablaut
 
-**Last updated: 9 December 2026**
+**Last updated: 22 December 2026**
 
 ablaut is a listener app for live translated audio at events. This policy
 describes what the app does with your information.
@@ -91,7 +91,7 @@ points here.
 
 ## Contact
 
-Questions about this policy: **<add a contact email here before submitting>**
+Questions about this policy: **[vasile@silvans.ch](mailto:vasile@silvans.ch)**
 
 For questions about a particular event's audio or server, contact that event's
 organisers — they operate the server, not the makers of this app.
