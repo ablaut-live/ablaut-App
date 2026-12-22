@@ -100,6 +100,22 @@ jobs:
           flutter build ipa --release --no-codesign \
             --build-number="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
 
+      # Google ships the Firebase Analytics frameworks already signed. Xcode
+      # replaces that signature while building, but only when signing is on, and
+      # the export step leaves it alone. App Store Connect then rejects the
+      # upload: "Invalid Signature ... FirebaseAnalytics is not properly signed"
+      # (90035). An ad-hoc signature here gives export one it will replace.
+      - name: Ad-hoc sign the archive
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          app=build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
+          for item in "$app"/Frameworks/*; do
+            echo "== $(basename "$item")"
+            codesign -dvv "$item" 2>&1 | grep -E 'Authority|Signature|not signed' | head -2 || true
+            codesign --force --sign - "$item"
+          done
+          codesign --force --sign - --entitlements ios/Runner/Runner.entitlements "$app"
+
       - name: Create ExportOptions.plist
         if: steps.check.outputs.ready == 'true'
         env:
@@ -141,6 +157,28 @@ jobs:
             -authenticationKeyPath "$HOME/private_keys/AuthKey_${API_KEY_ID}.p8" \
             -authenticationKeyID "$API_KEY_ID" \
             -authenticationKeyIssuerID "$API_ISSUER_ID"
+
+      # App Store Connect takes minutes to say what this says in seconds.
+      - name: Verify every signature in the IPA
+        if: steps.check.outputs.ready == 'true'
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          tmp="$(mktemp -d)"
+          unzip -q build/ios/ipa/*.ipa -d "$tmp"
+          app="$tmp/Payload/Runner.app"
+          failed=0
+          for item in "$app"/Frameworks/* "$app"; do
+            info="$(codesign -dvv "$item" 2>&1 || true)"
+            if codesign --verify --strict "$item" && grep -q "TeamIdentifier=$TEAM_ID" <<< "$info"; then
+              echo "ok: $(basename "$item")"
+            else
+              echo "::error::$(basename "$item") is not signed by the team"
+              echo "$info"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       # Last gate before the binary leaves for Apple. A private-API reference
       # costs a full review cycle to find out about, so it is worth failing the
