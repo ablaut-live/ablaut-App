@@ -15,20 +15,19 @@ somewhere better would have fixed it.
 
 Before the first upload can land:
 
-- the app record for `com.ablaut.mobile`
-- a distribution certificate and a provisioning profile for that bundle ID
-- an App Store Connect **Team** API key — an *Individual* key cannot use the
-  provisioning endpoints
+- the bundle ID, registered under Certificates, Identifiers & Profiles
+- the app record for that bundle ID
+- an App Store Connect **Team** API key with the **Admin** role. An
+  *Individual* key cannot use the provisioning endpoints, and a role below
+  Admin cannot use cloud signing
 
-All three need Certificates & Identifiers access, which on an **individual**
-Apple Developer enrolment belongs to the Account Holder alone. Users added to
-an individual enrolment get App Store Connect access only; Apple does not treat
-them as members of the Developer Program team.
+No Mac, distribution certificate or provisioning profile is needed. The
+workflow builds an unsigned archive and signs it at export with Apple's
+cloud-managed certificate; Xcode creates the profile.
 
 ## Secrets
 
-Set under Settings > Secrets and variables > Actions. The format matters and is
-not guessable from the name — it is whatever `testflight.yml` does with it.
+Set under Settings > Secrets and variables > Actions.
 
 | Secret | Format |
 | --- | --- |
@@ -36,38 +35,17 @@ not guessable from the name — it is whatever `testflight.yml` does with it.
 | `APPSTORE_API_ISSUER_ID` | plain |
 | `APPSTORE_API_KEY_ID` | plain |
 | `APPSTORE_API_PRIVATE_KEY` | **raw `.p8` contents**, `-----BEGIN PRIVATE KEY-----` lines and all. Not base64 |
-| `BUILD_CERTIFICATE_BASE64` | **base64** of the distribution `.p12` |
-| `P12_PASSWORD` | the password used when exporting the `.p12` from Keychain |
-| `BUILD_PROVISION_PROFILE_BASE64` | **base64** of the `.mobileprovision` |
 
-On a Mac:
+All four must come from the same Apple account.
 
-```sh
-base64 -i Certificates.p12 | tr -d '\n' | pbcopy   # BUILD_CERTIFICATE_BASE64
-base64 -i profile.mobileprovision | tr -d '\n' | pbcopy
-pbcopy < AuthKey_XXXXXXXXXX.p8                      # APPSTORE_API_PRIVATE_KEY, raw
-```
-
-No `KEYCHAIN_PASSWORD` is needed: `apple-actions/import-codesign-certs` creates
-and tears down its own keychain.
-
-Whoever holds the Apple account can add these themselves — for a personal-account
-repository GitHub requires only collaborator access to create secrets, so the
-private files never have to be sent to anyone.
-
-If any of the three private secrets is missing the job **skips with a warning**
-rather than failing, so that a `v*` tag can still produce an Android release
-without a red run.
+If any is missing, a `v*` tag **skips** the upload with a warning so that the
+Android release is not affected. A manual run fails instead.
 
 ## Build numbers
 
-`manageAppVersionAndBuildNumber` is `false`, so App Store Connect takes the
-build number straight from `app/pubspec.yaml`. It refuses a build number it has
-seen before.
-
-So the `+N` in `version: x.y.z+N` must increase on **every** upload, including a
-re-upload of the same version after a failure. Forgetting this is the most
-common reason a second upload is rejected.
+The workflow sets the iOS build number to `<run number>.<attempt>`, so it goes
+up on every run and re-run. The `+N` in `app/pubspec.yaml` is not used for
+TestFlight builds. The version itself (`x.y.z`) still comes from there.
 
 ## Dependency floor: no private Apple APIs
 
@@ -155,29 +133,6 @@ honestly so, because speaker mode publishes a microphone. The visible symptom
 would be a *listener* seeing a microphone prompt on leaving a channel. Worth
 watching on the first TestFlight build; it is not a reason to stay on a
 rejected binary.
-
-## Known rough edge: signing style
-
-`ios/ExportOptions.plist` asks for `signingStyle: manual`, but
-`app/ios/Runner.xcodeproj` is currently set to `CODE_SIGN_STYLE = Automatic`
-with `CODE_SIGN_IDENTITY[sdk=iphoneos*] = "iPhone Developer"` — a *development*
-identity, not a distribution one. The export half is therefore manual while the
-archive half is automatic and aimed at the wrong identity.
-
-That mismatch is the most likely first failure, and it shows up as the archive
-step failing to find a profile or identity rather than as anything to do with
-the secrets. Two ways out, once there are real credentials to test against:
-
-1. Make the archive manual too — set `CODE_SIGN_STYLE = Manual`,
-   `PROVISIONING_PROFILE_SPECIFIER` and a distribution `CODE_SIGN_IDENTITY` in
-   the Xcode project, matching the installed profile.
-2. Go the other way: automatic signing with `-allowProvisioningUpdates` and the
-   API key, dropping the provisioning profile secret entirely and letting Xcode
-   create what it needs.
-
-The project also hard-codes `DEVELOPMENT_TEAM = JLK4XBR3ST`. That must be the
-same team as `APPLE_TEAM_ID`, or the archive signs against one team while the
-export expects another.
 
 ## After the upload
 
