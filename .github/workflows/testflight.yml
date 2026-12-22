@@ -100,11 +100,11 @@ jobs:
           flutter build ipa --release --no-codesign \
             --build-number="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
 
-      # Google ships the Firebase Analytics frameworks already signed. Xcode
-      # replaces that signature while building, but only when signing is on, and
-      # the export step leaves it alone. App Store Connect then rejects the
-      # upload: "Invalid Signature ... FirebaseAnalytics is not properly signed"
-      # (90035). An ad-hoc signature here gives export one it will replace.
+      # With signing off, the Firebase Analytics frameworks came out of export
+      # without a valid distribution signature, and App Store Connect rejected
+      # the upload: "Invalid Signature ... FirebaseAnalytics is not properly
+      # signed" (90035). Ad-hoc signing everything first makes export re-sign
+      # all of it.
       - name: Ad-hoc sign the archive
         if: steps.check.outputs.ready == 'true'
         run: |
