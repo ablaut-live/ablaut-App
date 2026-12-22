@@ -23,26 +23,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # The two private files cannot be committed, so the repo may legitimately
-      # be without them. Skip rather than fail: a v* tag must still be able to
-      # produce an Android release without this job painting the run red.
-      - name: Check signing secrets
+      # A v* tag must still be able to produce an Android release without this
+      # job painting the run red, so a tag skips when secrets are missing. A
+      # manual run was asked for explicitly, so there it is an error.
+      - name: Check App Store Connect secrets
         id: check
         env:
-          CERTIFICATE: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
-          PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
-          PROFILE: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
         run: |
           missing=""
-          [ -z "$CERTIFICATE" ] && missing="$missing BUILD_CERTIFICATE_BASE64"
-          [ -z "$PRIVATE_KEY" ] && missing="$missing APPSTORE_API_PRIVATE_KEY"
-          [ -z "$PROFILE" ] && missing="$missing BUILD_PROVISION_PROFILE_BASE64"
+          [ -z "$TEAM_ID" ] && missing="$missing APPLE_TEAM_ID"
+          [ -z "$API_ISSUER_ID" ] && missing="$missing APPSTORE_API_ISSUER_ID"
+          [ -z "$API_KEY_ID" ] && missing="$missing APPSTORE_API_KEY_ID"
+          [ -z "$API_PRIVATE_KEY" ] && missing="$missing APPSTORE_API_PRIVATE_KEY"
 
-          if [ -n "$missing" ]; then
+          if [ -z "$missing" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "::error::Secrets not set:$missing. See docs/IOS_RELEASE.md"
+            exit 1
+          else
             echo "::warning::Skipping TestFlight upload. Not set:$missing"
             echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up Xcode
@@ -67,8 +72,8 @@ jobs:
         run: flutter pub get
 
       # altool looks for the key by name in ~/private_keys, among a few other
-      # fixed locations. The secret holds the raw .p8 text, newlines and
-      # BEGIN/END lines included, so it is written out verbatim.
+      # fixed locations. The secret holds the raw .p8 text, BEGIN/END lines
+      # included. Carriage returns are dropped in case it was pasted on Windows.
       - name: Install App Store Connect API key
         if: steps.check.outputs.ready == 'true'
         env:
@@ -76,28 +81,41 @@ jobs:
           API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
         run: |
           mkdir -p ~/private_keys
-          printf '%s' "$API_PRIVATE_KEY" > ~/private_keys/AuthKey_${API_KEY_ID}.p8
+          key="$HOME/private_keys/AuthKey_${API_KEY_ID}.p8"
+          (umask 077; printf '%s\n' "$API_PRIVATE_KEY" | tr -d '\r' > "$key")
+          if ! openssl pkey -in "$key" -noout; then
+            echo "::error::APPSTORE_API_PRIVATE_KEY is not a valid key. Paste the whole .p8 file, BEGIN and END lines included."
+            exit 1
+          fi
 
-      - name: Import distribution certificate
+      # The archive is built unsigned and signed at export. Signing the archive
+      # automatically would need a development certificate and a registered
+      # device, neither of which a CI-only setup has.
+      #
+      # The build number comes from the run, not from pubspec.yaml: App Store
+      # Connect refuses one it has already seen, and this can never repeat.
+      - name: Build unsigned archive
         if: steps.check.outputs.ready == 'true'
-        uses: apple-actions/import-codesign-certs@v3
-        with:
-          p12-file-base64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
-          p12-password: ${{ secrets.P12_PASSWORD }}
-
-      - name: Install provisioning profile
-        if: steps.check.outputs.ready == 'true'
-        env:
-          PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
         run: |
-          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-          echo -n "$PROVISION_PROFILE_BASE64" | base64 --decode \
-            > "$HOME/Library/MobileDevice/Provisioning Profiles/app.mobileprovision"
+          flutter build ipa --release --no-codesign \
+            --build-number="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
 
-      # manageAppVersionAndBuildNumber is false, so App Store Connect takes the
-      # build number from pubspec.yaml as-is. It rejects a build number it has
-      # already seen, so the +N in `version: x.y.z+N` must go up for every
-      # upload, even a re-upload of the same version.
+      # With signing off, the Firebase Analytics frameworks came out of export
+      # without a valid distribution signature, and App Store Connect rejected
+      # the upload: "Invalid Signature ... FirebaseAnalytics is not properly
+      # signed" (90035). Ad-hoc signing everything first makes export re-sign
+      # all of it.
+      - name: Ad-hoc sign the archive
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          app=build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
+          for item in "$app"/Frameworks/*; do
+            echo "== $(basename "$item")"
+            codesign -dvv "$item" 2>&1 | grep -E 'Authority|Signature|not signed' | head -2 || true
+            codesign --force --sign - "$item"
+          done
+          codesign --force --sign - --entitlements ios/Runner/Runner.entitlements "$app"
+
       - name: Create ExportOptions.plist
         if: steps.check.outputs.ready == 'true'
         env:
@@ -113,12 +131,8 @@ jobs:
             <key>teamID</key>
             <string>${TEAM_ID}</string>
             <key>signingStyle</key>
-            <string>manual</string>
-            <key>stripSwiftSymbols</key>
-            <true/>
+            <string>automatic</string>
             <key>manageAppVersionAndBuildNumber</key>
-            <false/>
-            <key>uploadBitcode</key>
             <false/>
             <key>uploadSymbols</key>
             <true/>
@@ -126,9 +140,45 @@ jobs:
           </plist>
           EOF
 
-      - name: Build signed IPA
+      # Cloud signing: Apple holds the distribution certificate and Xcode
+      # creates the provisioning profile. Needs an API key with the Admin role;
+      # a lesser role fails here with "Cloud signing permission error".
+      - name: Sign and export IPA
         if: steps.check.outputs.ready == 'true'
-        run: flutter build ipa --release --export-options-plist=ios/ExportOptions.plist
+        env:
+          API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath build/ios/archive/Runner.xcarchive \
+            -exportPath build/ios/ipa \
+            -exportOptionsPlist ios/ExportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$HOME/private_keys/AuthKey_${API_KEY_ID}.p8" \
+            -authenticationKeyID "$API_KEY_ID" \
+            -authenticationKeyIssuerID "$API_ISSUER_ID"
+
+      # App Store Connect takes minutes to say what this says in seconds.
+      - name: Verify every signature in the IPA
+        if: steps.check.outputs.ready == 'true'
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          tmp="$(mktemp -d)"
+          unzip -q build/ios/ipa/*.ipa -d "$tmp"
+          app="$tmp/Payload/Runner.app"
+          failed=0
+          for item in "$app"/Frameworks/* "$app"; do
+            info="$(codesign -dvv "$item" 2>&1 || true)"
+            if codesign --verify --strict "$item" && grep -q "TeamIdentifier=$TEAM_ID" <<< "$info"; then
+              echo "ok: $(basename "$item")"
+            else
+              echo "::error::$(basename "$item") is not signed by the team"
+              echo "$info"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       # Last gate before the binary leaves for Apple. A private-API reference
       # costs a full review cycle to find out about, so it is worth failing the
